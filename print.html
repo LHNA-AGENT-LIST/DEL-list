@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>託運單藍牙列印</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#04140d);--ink:light-dark(#07130d,#eefaf3);--green:light-dark(#00a86b,#00784d);--on:light-dark(#04140d,#fff);--pink:light-dark(#ffd6e0,#4a1f2c)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;overflow-x:clip;padding-bottom:110px}
+h1,h2,p{margin:0;overflow-wrap:anywhere}[hidden]{display:none!important}
+.band{padding:24px max(5vw,16px)}.band>*{max-width:760px;margin-inline:auto}
+button,.btn{font-family:inherit;font-size:16px;font-weight:700;line-height:1.2;min-height:48px;padding:12px 14px;border:2px solid currentColor;border-radius:8px;background:none;color:inherit;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;text-align:center}
+button:disabled{opacity:.45;cursor:default}
+.solid{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+:focus-visible,.btn:focus-within{outline:3px solid var(--ink);outline-offset:3px}
+h1{font-size:clamp(28px,8vw,42px);line-height:1.1;font-weight:900}h2{font-size:22px;font-weight:900}
+#top{background:var(--green);color:var(--on)}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:16px}.wide{grid-column:1/-1}
+.big{min-height:72px;font-size:22px}
+.btn input{position:absolute;opacity:0;width:1px;height:1px}
+#status{margin-top:14px;font-weight:700;min-height:1.6em}
+#cam{position:relative;height:46vh;height:46svh;border-radius:8px;overflow:hidden;background:#000;margin-top:16px}
+#cam video,#mark{position:absolute;inset:0;width:100%;height:100%}
+label.f{display:block;font-size:14px;margin-top:12px}
+input:not([type=checkbox]):not([type=file]),select,textarea{display:block;width:100%;font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:2px solid var(--ink);border-radius:8px;padding:10px;min-height:46px;margin-top:4px}
+textarea{resize:vertical;field-sizing:content;min-height:72px}
+.chk{display:flex;align-items:center;gap:10px;min-height:44px}.chk input{width:22px;height:22px;flex:none;accent-color:var(--green)}
+#out{background:var(--pink)}
+.card{padding:22px 0;border-bottom:2px solid var(--ink)}
+.hd{display:flex;gap:10px;align-items:center;justify-content:space-between}
+.no{font-size:14px;font-weight:700}
+.lab{display:block;max-width:100%;max-height:420px;height:auto;margin-top:12px;background:#fff;border:1px solid #07130d}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}.row button{font-size:15px;min-height:44px;padding:8px 14px}
+.row .solid{flex:1 0 100%;font-size:19px;min-height:56px}
+details{margin-top:14px}summary{cursor:pointer;min-height:44px;padding-block:10px;font-weight:700}
+.note{font-size:14px;margin-top:8px}
+#bar{position:fixed;inset:auto 0 0;background:var(--ink);color:var(--bg);padding:10px max(5vw,16px) calc(10px + env(safe-area-inset-bottom));display:flex;gap:12px;align-items:center;justify-content:center}
+#bar p{flex:0 1 460px;font-size:14px;line-height:1.35}#bar button{flex:none}
+</style></head><body>
+<header id="top" class="band">
+<h1>託運單藍牙列印</h1>
+<p style="margin-top:8px">連上印表機，掃描託運單，一筆印一張。</p>
+<p id="nobt" class="note" hidden></p>
+<div class="grid">
+<button id="conn" class="wide">連接印表機</button>
+<button id="live" class="wide solid big">開始掃描</button>
+<label class="btn">拍照辨識<input id="shot" type="file" accept="image/*" capture="environment"></label>
+<label class="btn">選照片<input id="pick" type="file" accept="image/*" multiple></label>
+</div>
+<div id="cam" hidden><video id="vid" playsinline muted></video><canvas id="mark"></canvas></div>
+<label class="chk" style="margin-top:8px"><input id="auto" type="checkbox">掃到就直接列印</label>
+<p id="status" role="status" aria-live="polite">第一次使用：先連接印表機，再到下方設定做格式測試。</p>
+</header>
+
+<section class="band"><details id="setbox"><summary>印表機與紙張設定</summary>
+<label class="f">印表機型號<select id="model"><option value="">其他／自訂</option><option value="zq">Zebra ZQ510／ZQ511</option></select></label>
+<label class="f">印表機格式<select id="lang"><option value="tspl">TSPL（多數標籤機）</option><option value="escpos">ESC/POS（多數出單機、熱感機）</option><option value="cpcl">CPCL（Zebra 攜帶型，較慢）</option><option value="zpl">ZPL（Zebra，建議）</option></select></label>
+<button id="test" style="margin-top:12px;width:100%">列印格式測試</button>
+<p class="note">印出「OK」和格式名稱就是選對了。沒有反應、印出一串指令或亂碼，就換另一種格式再試。</p>
+<label class="f">紙張<select id="paper"></select></label>
+<div class="grid" style="margin-top:0">
+<label class="f">寬度（mm）<input id="w" type="number" inputmode="decimal" min="20" max="210"></label>
+<label class="f">高度（mm，0 為自動）<input id="h" type="number" inputmode="decimal" min="0" max="300"></label>
+<label class="f">標籤間隔（mm）<input id="gap" type="number" inputmode="decimal" min="0" max="20"></label>
+<label class="f">每筆張數<input id="copies" type="number" inputmode="numeric" min="1" max="20"></label>
+<label class="f">解析度<select id="dpi"><option value="203">203 dpi</option><option value="300">300 dpi</option></select></label>
+<label class="f">傳輸<select id="speed"><option value="safe">穩定</option><option value="std">標準</option><option value="fast">快速</option></select></label>
+</div>
+<label class="chk" style="margin-top:12px"><input id="flip" type="checkbox">上下顛倒列印</label>
+<p style="font-weight:700;margin-top:12px">要印的內容</p>
+<div class="grid" style="margin-top:0;gap:0 12px">
+<label class="chk"><input id="s_company" type="checkbox">公司</label><label class="chk"><input id="s_phone" type="checkbox">電話</label>
+<label class="chk"><input id="s_zh" type="checkbox">中文地址</label><label class="chk"><input id="s_address" type="checkbox">英文地址</label>
+<label class="chk"><input id="s_trk" type="checkbox">追蹤號碼</label></div>
+<details><summary>進階：連線通道</summary>
+<label class="f">寫入通道（連線後可選）<select id="chan"><option value="">自動</option></select></label>
+<label class="f">自訂服務 UUID<input id="uuid" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="找不到寫入通道時才需要填"></label>
+</details></details></section>
+
+<main id="out" class="band">
+<div class="hd"><h2 id="count">列印清單</h2><button id="blank">手動新增</button></div>
+<div id="list"></div>
+</main>
+<footer class="band"><p class="note">條碼在這支手機上解讀，收件人資料只會傳給你連接的印表機。清單不會儲存，關閉頁面就清除；只有印表機設定會記在這支手機。</p><p class="note">列印版 2</p></footer>
+<div id="bar"><p id="pstat">尚未連接印表機</p><button id="all">全部列印</button></div>
+
+<script src="zxing.js"></script><script src="zxing-wasm.js"></script><script src="decode.js"></script><script src="addr.js"></script>
+<script>
+{
+const $=i=>document.getElementById(i), GS='\x1d', RS='\x1e';
+const say=t=>$('status').textContent=t, pst=t=>$('pstat').textContent=t;
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+const COUNTRY={'158':'台灣','410':'韓國','392':'日本','156':'中國','344':'香港','446':'澳門','702':'新加坡','458':'馬來西亞','764':'泰國','704':'越南','608':'菲律賓','360':'印尼','356':'印度','840':'美國','124':'加拿大','826':'英國','276':'德國','250':'法國','036':'澳洲'};
+function phone(raw,cc){
+  const d=(raw||'').replace(/\D/g,''); if(!d)return'';
+  if(cc==='158'){const n='0'+d.replace(/^886/,'').replace(/^0/,'');return /^09\d{8}$/.test(n)?n.replace(/(\d{4})(\d{3})(\d{3})/,'$1-$2-$3'):n}
+  if(cc==='410'){let n=d.replace(/^82/,'').replace(/^0/,'');if(/^1[5-8]\d{6}$/.test(n))return n.replace(/(\d{4})(\d{4})/,'$1-$2');n='0'+n;return n.replace(/^(02|0\d{2})(\d{3,4})(\d{4})$/,'$1-$2-$3')}
+  return d;
+}
+function parse(txt){
+  const seg=txt.split(RS), s1=seg.find(s=>s.startsWith('01'+GS)), s6=seg.find(s=>s.startsWith('06'+GS));
+  if(!s1||!s1.includes(GS+'FDE'+GS))return null;
+  const f=s1.split(GS).map(s=>s.trim()), z={};
+  for(const p of (s6||'').split(GS).slice(1)){const m=p.match(/^(\d\d)Z([\s\S]*)$/);if(m)z[m[1]]=m[2].trim()}
+  const zip=f[1].replace(/^02/,''), cc=f[2], c=(z['99']||'').split('\x1c');
+  let parts=[f[12],z['14'],f[13],f[14],z['27']].filter(Boolean);
+  parts=parts.filter((p,i)=>parts.findIndex(q=>q.toLowerCase()===p.toLowerCase())===i);
+  let address=parts.join(', ').replace(/,\s*,/g,',');
+  if(zip&&!address.includes(zip))address+=' '+zip;
+  const trk=(f[4]||'').slice(0,12);
+  return {id:trk+Date.now(),trk,name:f[15]||'（條碼沒有姓名）',company:z['11']||'',phone:phone(z['12'],cc),phoneRaw:z['12']||'',address,country:COUNTRY[cc]||'',cc,zip,cut:(f[12]||'').length>=35,zh:'',notes:'',state:'wait',
+    extra:[['追蹤號碼',trk.replace(/(\d{4})(?=\d)/g,'$1 ')],['件數',f[9]],['重量',f[10]],['內容物',c[4]],['申報價值',c[2]&&c[3]?c[2]+' '+c[3]:'']].filter(e=>e[1])};
+}
+
+
+/* ---- 設定 ---- */
+const PAPERS=[['100 × 150 mm 標籤',100,150,2],['100 × 100 mm 標籤',100,100,2],['100 × 60 mm 標籤',100,60,2],['80 × 60 mm 標籤',80,60,2],['72 × 100 mm 標籤',72,100,2],['72 × 50 mm 標籤',72,50,2],['60 × 40 mm 標籤',60,40,2],['50 × 30 mm 標籤',50,30,2],['58 mm 捲紙（可印 48 mm）',48,0,0],['80 mm 捲紙（可印 72 mm）',72,0,0]];
+let S={model:'',lang:'tspl',w:60,h:40,gap:2,copies:1,dpi:'203',speed:'std',flip:false,auto:false,uuid:'',s_company:true,s_phone:true,s_zh:true,s_address:true,s_trk:false};
+try{Object.assign(S,JSON.parse(localStorage.getItem('awb-print')||'{}'))}catch{}
+const save=()=>{try{localStorage.setItem('awb-print',JSON.stringify(S))}catch{}};
+$('paper').append(...PAPERS.map((p,i)=>new Option(p[0],i)),new Option('自訂',''));
+const syncPaper=()=>{const i=PAPERS.findIndex(p=>p[1]===S.w&&p[2]===S.h);$('paper').value=i<0?'':i};
+for(const k of Object.keys(S)){
+  const e=$(k),chk=e.type==='checkbox';chk?e.checked=S[k]:e.value=S[k];
+  e.onchange=()=>{
+    if(chk)S[k]=e.checked;
+    else if(e.type==='number'){const v=parseFloat(e.value),r=Number.isFinite(v)?Math.min(+e.max,Math.max(+e.min,v)):S[k];S[k]=k==='copies'?Math.round(r):r;e.value=S[k]}
+    else S[k]=e.value.trim();
+    save();syncPaper();previews()};
+}
+$('paper').onchange=()=>{const p=PAPERS[$('paper').value];if(!p)return;[S.w,S.h,S.gap]=p.slice(1);for(const k of['w','h','gap'])$(k).value=S[k];save();previews()};
+syncPaper();
+// ZQ510/ZQ511：203 dpi、最寬 72 mm，預設用壓縮過的 ZPL，傳得比 CPCL 快
+const zq=()=>{Object.assign(S,{model:'zq',lang:'zpl',speed:'safe',dpi:'203',w:72,h:0,gap:0});for(const k of['model','lang','speed','dpi','w','h','gap'])$(k).value=S[k];save();syncPaper()};
+$('model').onchange=()=>{if($('model').value==='zq')zq();else{S.model='';save()}previews()};
+
+/* ---- 標籤畫面：先畫成黑白圖，中文不靠印表機字型 ---- */
+const FONT='"PingFang TC","Noto Sans TC","Noto Sans CJK TC","Microsoft JhengHei",sans-serif';
+function wrap(x,text,max){
+  const out=[];
+  for(const para of String(text).split('\n')){
+    let line='';
+    for(let tk of para.match(/[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]|[^\s\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]+|\s+/g)||[]){
+      if(x.measureText(line+tk.trimEnd()).width<=max){line+=tk;continue}
+      if(line.trim())out.push(line.trimEnd());line='';tk=tk.trimStart();
+      while(tk&&x.measureText(tk).width>max){let n=tk.length;while(n>1&&x.measureText(tk.slice(0,n)).width>max)n--;out.push(tk.slice(0,n));tk=tk.slice(n)}
+      line=tk;
+    }
+    if(line.trim())out.push(line.trimEnd());
+  }
+  return out;
+}
+function label(c){
+  const d=S.dpi/25.4, W=Math.floor(Math.round(S.w*d)/8)*8, fixed=S.h>0, pad=Math.round(2*d);
+  const items=[[c.name,1.45,700],S.s_company&&[c.company,.9,700],S.s_phone&&[c.phone,1.3,700],S.s_zh&&[c.zh,1.15,700],S.s_address&&[c.address,.9,500],S.s_trk&&[c.trk&&'追蹤號碼 '+c.trk.replace(/(\d{4})(?=\d)/g,'$1 '),.8,500]].filter(i=>i&&i[0]);
+  const cv=document.createElement('canvas'),x=cv.getContext('2d',{willReadFrequently:true});
+  const lay=b=>{const L=[];let y=pad;for(const [t,k,w] of items){const f=b*k;x.font=`${w} ${f}px ${FONT}`;for(const s of wrap(x,t,W-pad*2)){L.push([s,x.font,y]);y+=f*1.22}y+=b*.3}return{L,H:Math.ceil(y-b*.3+pad)}};
+  let H,b,r,small=false;
+  if(fixed){
+    H=Math.round(S.h*d);let lo=1.2*d,hi=7*d;small=lay(lo).H>H;
+    for(let i=0;i<12&&!small;i++){const m=(lo+hi)/2;lay(m).H<=H?lo=m:hi=m}
+    b=lo;r=lay(b);
+  }else{b=3.6*d;r=lay(b);H=r.H}
+  cv.width=W;cv.height=H;x.fillStyle='#fff';x.fillRect(0,0,W,H);
+  if(S.flip){x.translate(W,H);x.rotate(Math.PI)}
+  x.fillStyle='#000';x.textBaseline='top';
+  for(const [s,f,y] of r.L){x.font=f;x.fillText(s,pad,y)}
+  return{cv,W,H,tight:small||b<1.9*d,over:small};
+}
+function raster({cv,W,H}){
+  const p=cv.getContext('2d').getImageData(0,0,W,H).data,wb=W/8,bits=new Uint8Array(wb*H);let top=H,bot=0;
+  for(let y=0;y<H;y++)for(let i=0;i<W;i++)if(p[(y*W+i)*4]<140){bits[y*wb+(i>>3)]|=128>>(i&7);if(y<top)top=y;bot=y+1}
+  if(!bot){top=0;bot=1}
+  return{wb,top,rows:bot-top,bits:bits.subarray(top*wb,bot*wb),W,H};
+}
+
+/* ---- 印表機指令 ---- */
+const T=s=>new TextEncoder().encode(s);
+const join=a=>{const o=new Uint8Array(a.reduce((n,b)=>n+b.length,0));let i=0;for(const b of a){o.set(b,i);i+=b.length}return o};
+const size=H=>`SIZE ${S.w} mm,${S.h||Math.ceil(H/S.dpi*25.4)} mm\r\nGAP ${S.gap} mm,0 mm\r\nDIRECTION 1\r\nCLS\r\n`;
+// ZPL 的 Z64：zlib 壓縮 + base64 + CRC，大幅縮短藍牙傳輸時間
+async function z64(b){
+  if(!window.CompressionStream)return null;
+  const z=new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
+  let s='';for(const v of z)s+=String.fromCharCode(v);s=btoa(s);
+  let c=0;for(let i=0;i<s.length;i++){c^=s.charCodeAt(i)<<8;for(let k=0;k<8;k++)c=c&32768?(c<<1^4129)&65535:c<<1&65535}
+  return `:Z64:${s}:${c.toString(16).toUpperCase().padStart(4,'0')}`;
+}
+async function job(r){
+  const {wb,top,rows,bits,W,H}=r,n=S.copies;
+  if(S.lang==='tspl')return join([T(size(H)+`BITMAP 0,${top},${wb},${rows},0,`),bits.map(b=>b^255),T(`\r\nPRINT 1,${n}\r\n`)]);
+  if(S.lang==='cpcl')return join([T(`! 0 200 200 ${H} ${n}\r\nPAGE-WIDTH ${W}\r\nCG ${wb} ${rows} 0 ${top} `),bits,T(`\r\n${S.gap?'FORM\r\n':''}PRINT\r\n`)]);
+  if(S.lang==='zpl'){
+    let hex=await z64(bits).catch(()=>null)||'';if(!hex)for(const b of bits)hex+=(b<16?'0':'')+b.toString(16).toUpperCase();
+    return T(`^XA^MN${S.gap?'Y':'N'}^PW${W}^LL${H}^LH0,0^FO0,${top}^GFA,${bits.length},${bits.length},${wb},${hex}^FS^PQ${n}^XZ\r\n`);
+  }
+  const one=[];
+  for(let y=0;y<rows;y+=128){const k=Math.min(128,rows-y);one.push(Uint8Array.of(29,118,48,0,wb&255,wb>>8,k&255,k>>8),bits.subarray(y*wb,(y+k)*wb))}
+  one.push(Uint8Array.of(27,100,4));
+  return join([Uint8Array.of(27,64),...Array(n).fill(one).flat()]);
+}
+function testJob(){
+  if(S.lang==='tspl')return T(size(30*S.dpi/25.4)+'TEXT 20,20,"3",0,1,1,"TSPL OK"\r\nPRINT 1,1\r\n');
+  if(S.lang==='cpcl')return T(`! 0 200 200 ${Math.round((S.h||30)*S.dpi/25.4)} 1\r\nTEXT 4 0 20 20 CPCL OK\r\n${S.gap?'FORM\r\n':''}PRINT\r\n`);
+  if(S.lang==='zpl')return T(`^XA^MN${S.gap?'Y':'N'}^LL${Math.round((S.h||30)*S.dpi/25.4)}^FO20,20^A0N,40,40^FDZPL OK^FS^XZ\r\n`);
+  return join([Uint8Array.of(27,64),T('ESC/POS OK\n'),Uint8Array.of(27,100,4)]);
+}
+
+/* ---- 藍牙 ---- */
+const U=s=>`0000${s}-0000-1000-8000-00805f9b34fb`;
+const SERVICES=[U('18f0'),U('ff00'),U('ffe0'),U('fff0'),U('ff80'),U('ae30'),U('af30'),U('fee7'),U('ffe5'),'49535343-fe7d-4ae5-8fa9-9fafd205e455','e7810a71-73ae-499d-8c15-faa9aef0c3f2','6e400001-b5a3-f393-e0a9-e50e24dcca9e','38eb4a80-c570-11e3-9507-0002a5d5c51b'];
+const BEST=[U('2af1'),U('ff02'),'49535343-8841-43f4-a8d4-ecbe34729bb3','bef8d6c9-9c21-4c9e-b632-bd58c1009f9f','38eb4a82-c570-11e3-9507-0002a5d5c51b','6e400002-b5a3-f393-e0a9-e50e24dcca9e',U('ffe1'),U('fff2'),U('ffe9')];
+let dev=null,chans=[],ch=null,busyP=false,halted=false;
+const ready=()=>!!(dev?.gatt?.connected&&ch);
+const rank=c=>{const i=BEST.indexOf(c.uuid.toLowerCase());return i<0?99:i};
+async function open(){
+  pst('連線中…');const g=await dev.gatt.connect();let sv=[];
+  try{sv=await g.getPrimaryServices()}catch{}
+  if(!sv.length)for(const u of extra())try{sv.push(await g.getPrimaryService(u))}catch{}
+  chans=[];
+  for(const s of sv)try{for(const c of await s.getCharacteristics())if(c.properties.write||c.properties.writeWithoutResponse)chans.push(c)}catch{}
+  chans.sort((a,b)=>rank(a)-rank(b));
+  const keep=ch?.uuid;ch=chans.find(c=>c.uuid===keep)||chans[0]||null;
+  $('chan').replaceChildren(...(chans.length?chans.map((c,i)=>new Option(c.uuid,i,false,c===ch)):[new Option('自動','')]));
+  if(!ch){dev.gatt.disconnect();throw Error('連上了，但找不到可以列印的寫入通道。這台可能使用原廠專用格式，或需要在「進階」填入服務 UUID。')}
+  state();
+}
+const extra=()=>{const u=S.uuid.toLowerCase().trim();return /^[0-9a-f]{4}$/.test(u)?[U(u),...SERVICES]:/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(u)?[u,...SERVICES]:SERVICES};
+function state(){
+  const n=items.length;$('conn').textContent=ready()?'已連接：'+(dev.name||'印表機')+'（按此更換）':'連接印表機';
+  if(!busyP)pst(ready()?'已連接 '+(dev.name||'印表機'):dev?'印表機已斷線，列印時會自動重連':'尚未連接印表機');
+  $('all').textContent=busyP?'停止':`全部列印${n?'（'+n+'）':''}`;$('all').disabled=busyP?halted:!n;
+  $('conn').disabled=$('test').disabled=busyP;document.querySelectorAll('.pr').forEach(b=>b.disabled=busyP);
+}
+async function choose(){
+  if(!navigator.bluetooth){pst('這個瀏覽器不支援藍牙列印');$('nobt').scrollIntoView();return false}
+  try{
+    const d=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:[...new Set(extra())]});
+    if(dev&&dev!==d&&dev.gatt.connected)dev.gatt.disconnect();
+    if(dev!==d){ch=null;d.addEventListener('gattserverdisconnected',()=>{if(dev===d)state()})}
+    dev=d;await open();
+    if(ch.uuid.toLowerCase().startsWith('38eb4a82')&&S.model!=='zq'){zq();previews();say('偵測到 Zebra 印表機，已套用 ZQ510／ZQ511 設定。')}
+    return true;
+  }catch(e){if(e?.name==='NotFoundError')state();else{console.error(e);state();pst('連線失敗：'+(e?.message||e))}return false}
+}
+$('conn').onclick=choose;
+$('chan').onchange=()=>{ch=chans[$('chan').value]||ch};
+async function put(b,ack){
+  if(ack)return ch.writeValueWithResponse?ch.writeValueWithResponse(b):ch.writeValue(b);
+  return ch.writeValueWithoutResponse?ch.writeValueWithoutResponse(b):ch.writeValue(b);
+}
+async function send(data,tag){
+  if(!dev.gatt.connected)await open();
+  const p=ch.properties,ack=S.speed==='safe'?!!p.write:!p.writeWithoutResponse;
+  let [size,gap]={safe:[180,0],std:[180,20],fast:[180,4]}[S.speed];
+  for(let i=0,k=0;i<data.length;k++){
+    const part=data.slice(i,i+size);
+    // 第一段就失敗表示封包太大，縮小再試；之後才失敗就不能重送，否則會印錯
+    try{await put(part,ack)}catch(e){if(i===0&&size>20&&dev.gatt.connected){size=size>100?100:20;continue}throw e}
+    i+=part.length;if(gap)await wait(gap);
+    if(k%12===0)pst(`${tag} ${Math.round(Math.min(1,i/data.length)*100)}%`);
+  }
+}
+async function run(jobs){
+  if(busyP)return;
+  if(!dev&&!await choose())return;
+  busyP=true;halted=false;state();let done=0,err=null;
+  try{for(const [i,j] of jobs.entries()){if(halted)break;await send(await j.data(),jobs.length>1?`傳送第 ${i+1}/${jobs.length} 筆`:'傳送中');done++;j.ok?.();await wait(250)}}
+  catch(e){console.error(e);err=e}
+  busyP=false;state();
+  pst(err?`第 ${done+1} 筆傳送失敗，前面 ${done} 筆已送出。${err.message||err}`:halted&&done<jobs.length?`已停止，送出 ${done} 筆`:`已送出 ${done} 筆`);
+}
+const jobOf=c=>({data:()=>job(raster(label(c))),ok:()=>{c.sent=true;if(c.ui)c.ui.tag()}});
+async function settled(list){for(let i=0;i<150&&list.some(c=>c.state==='busy');i++)await wait(100)}
+async function print(list){
+  if(!dev&&!await choose())return; // 藍牙選單要緊接在按鈕之後開啟
+  if(list.some(c=>c.state==='busy'))pst('等待中文地址…');
+  await settled(list);
+  const bad=list.filter(c=>label(c).over);
+  if(bad.length){pst(`${bad[0].name||'有一筆'} 的內容放不進這個紙張，請減少要印的內容或換大一點的標籤`);return}
+  await run(list.map(jobOf));
+}
+$('all').onclick=()=>{if(busyP){halted=true;$('all').disabled=true;pst('印完這一張就停止')}else print([...items])};
+$('test').onclick=()=>run([{data:testJob}]);
+
+/* ---- 清單 ---- */
+let items=[],pend=0;
+const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+const FIELDS=[['name','姓名'],['company','公司'],['phone','電話'],['zh','中文地址',1],['address','英文地址',1]];
+function previews(){clearTimeout(pend);pend=setTimeout(()=>items.forEach(c=>c.ui?.show()),120)}
+function make(c){
+  const a=el('article','card'),hd=el('div','hd'),no=el('p','no'),mv=el('div','row');mv.style.marginTop=0;
+  const mvb=(t,n,d)=>{const b=el('button','',t);b.setAttribute('aria-label',n);b.onclick=()=>{const i=items.indexOf(c),j=i+d;if(j<0||j>=items.length)return;[items[i],items[j]]=[items[j],items[i]];draw();b.focus()};mv.append(b)};
+  mvb('↑','往前移',-1);mvb('↓','往後移',1);hd.append(no,mv);
+  const cv=el('canvas','lab');cv.setAttribute('role','img');cv.setAttribute('aria-label','標籤預覽');
+  const warn=el('p','note'),row=el('div','row'),pr=el('button','solid pr','列印這張'),rm=el('button','','移除');
+  pr.onclick=()=>print([c]);rm.onclick=()=>{items=items.filter(x=>x!==c);draw()};row.append(pr,rm);
+  const ed=el('details');ed.append(el('summary','','修改內容'));ed.open=!!c.manual;const inp={};
+  for(const [k,n,m] of FIELDS){const l=el('label','f',n),e=el(m?'textarea':'input');e.value=c[k];e.oninput=()=>{c[k]=e.value;c.touched=c.touched||{};c.touched[k]=1;clearTimeout(c.t);c.t=setTimeout(()=>c.ui.show(),200)};inp[k]=e;l.append(e);ed.append(l)}
+  a.append(hd,cv,warn,row,ed);
+  c.ui={a,tag(){no.textContent=`第 ${items.indexOf(c)+1} 張${c.sent?'・已送出':''}`},
+    show(){const L=label(c);cv.width=L.W;cv.height=L.H;const x=cv.getContext('2d');x.drawImage(L.cv,0,0);cv.style.width=Math.min(L.W/S.dpi*96*1.4,700)+'px';
+      warn.textContent=[c.state==='busy'&&'中文地址轉換中…',c.state==='fail'&&'中文地址轉換失敗，可在下方自己填寫。',c.state==='none'&&'這個地址沒有中文資料，可在下方自己填寫。',c.notes,c.cut&&'條碼裡的地址可能被截斷，請對照託運單。',L.over?'內容放不進這個紙張，請減少要印的內容或換大一點的標籤。':L.tight&&'內容較多，字會比較小。'].filter(Boolean).join(' ')},
+    fill(){for(const [k] of FIELDS)inp[k].value=c[k]}};
+}
+function draw(){
+  $('count').textContent=items.length?`列印清單（${items.length}）`:'列印清單';
+  $('list').replaceChildren(...(items.length?items.map(c=>{if(!c.ui)make(c);c.ui.tag();c.ui.show();return c.ui.a}):[el('p','note','還沒有資料。掃描託運單後會依順序排在這裡。')]));state();
+}
+async function translate(c){
+  c.state='busy';c.ui?.show();
+  try{const r=await Addr.translate(c.cc,c.address,c.zip);if(!c.touched?.zh){c.zh=r.zh||'';c.notes=r.notes||''}c.state=r.zh?'done':'none'}
+  catch(e){console.error(e);c.state='fail'}
+  c.ui?.fill();c.ui?.show();
+}
+let queue=Promise.resolve();
+function add(p){
+  if(items.some(c=>c.trk&&c.trk===p.trk)){say(p.name+' 已經在清單裡。');return false}
+  items.push(p);const t=translate(p);draw();say(`已加入第 ${items.length} 張：${p.name}`);
+  if(S.auto){
+    if(!dev)say(`已加入：${p.name}。尚未連接印表機，所以沒有自動列印。`);
+    else queue=queue.then(async()=>{await t;while(busyP)await wait(200);if(items.includes(p)&&!p.sent)await print([p])}).catch(console.error);
+  }
+  return true;
+}
+$('blank').onclick=()=>{items.push({name:'',company:'',phone:'',zh:'',address:'',notes:'',state:'done',manual:true});draw();const e=items.at(-1).ui.a;e.scrollIntoView();e.querySelector('input').focus()};
+
+/* ---- 掃描 ---- */
+const pick=list=>{for(const t of list){const p=parse(t);if(p)return p}return list.length?'other':null};
+let stream=null,timer=0,busy=false,box=null;
+async function photo(f){const url=URL.createObjectURL(f),im=new Image;try{im.src=url;await im.decode();return pick(await Decode.photo(im,im.naturalWidth,im.naturalHeight,t=>!!parse(t)))}finally{URL.revokeObjectURL(url)}}
+$('shot').onchange=$('pick').onchange=async e=>{
+  const fs=[...e.target.files];e.target.value='';if(!fs.length||busy)return;busy=true;halt();let bad=0,other=0;
+  for(const [i,f] of fs.entries()){say(`辨識中 ${i+1}/${fs.length}…`);await wait(40);try{const p=await photo(f);p==='other'?other++:p?add(p):bad++}catch(x){console.error(x);bad++}}
+  busy=false;if(bad)say(`${bad} 張讀不到條碼。請靠近一點、避免反光再拍一次。`);else if(other)say('讀到條碼了，但不是 FedEx 託運單格式。');
+};
+function halt(){clearTimeout(timer);stream?.getTracks().forEach(t=>t.stop());stream=null;$('cam').hidden=true;$('live').textContent='開始掃描'}
+function view(mine){
+  if(stream!==mine)return;const v=$('vid'),m=$('mark'),d=Math.min(2,devicePixelRatio||1),W=Math.round(m.clientWidth*d),H=Math.round(m.clientHeight*d);
+  if(m.width!==W||m.height!==H){m.width=W;m.height=H}
+  if(v.videoWidth&&v.readyState>1){const x=m.getContext('2d'),k=Math.max(W/v.videoWidth,H/v.videoHeight),ox=(W-v.videoWidth*k)/2,oy=(H-v.videoHeight*k)/2;x.drawImage(v,ox,oy,v.videoWidth*k,v.videoHeight*k);
+    if(box){x.lineWidth=4*d;x.strokeStyle='#00e08a';x.strokeRect(ox+(box.cx-box.w/2)*k,oy+(box.cy-box.h/2)*k,box.w*k,box.h*k)}}
+  requestAnimationFrame(()=>view(mine));
+}
+async function live(){
+  if(stream){halt();say('已停止掃描。');return}
+  if(busy)return;
+  if(!window.Decode||!window.Addr){say('找不到掃描元件。請確認 print.html 和 decode.js、addr.js、zxing.js、zxing-wasm.js 放在同一個資料夾。');return}
+  busy=true;
+  try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:3840},height:{ideal:2160}}})}
+  catch(e){say('相機沒有啟動（'+(e?.name||'不支援')+'）。請允許相機，或改用「拍照辨識」。');return}finally{busy=false}
+  const mine=stream,tr=stream.getVideoTracks()[0],cap=tr.getCapabilities?.()||{};
+  if(cap.focusMode?.includes?.('continuous'))await tr.applyConstraints({advanced:[{focusMode:'continuous'}]}).catch(()=>{});
+  if(cap.zoom?.max>=2)await tr.applyConstraints({advanced:[{zoom:Math.max(cap.zoom.min||1,2)}]}).catch(()=>{});
+  const v=$('vid');v.srcObject=stream;$('cam').hidden=false;$('live').textContent='停止掃描';box=null;view(mine);await v.play().catch(()=>{});say('把整個條碼拍進畫面。可以連續掃描。');
+  let n=0,hold=0;
+  const tick=async()=>{
+    if(stream!==mine)return;
+    try{if(v.videoWidth&&Date.now()>hold){
+      const r=await Decode.frame(v,n++,t=>!!parse(t)),p=pick(r.list);if(stream!==mine)return;box=r.box;
+      const bw=r.box?Math.max(r.box.w,r.box.h):0;
+      if(p&&p!=='other'){if(add(p))navigator.vibrate?.(120);hold=Date.now()+1500;box=null}
+      else say(p==='other'?'這個條碼不是 FedEx 託運單格式。':!bw?'請對準託運單中間的大方塊條碼。':bw<620?'找到條碼了，請再靠近一點。':'辨識中，請拿穩。');
+    }}catch(x){console.error(x);halt();say('掃描發生錯誤：'+(x?.message||x));return}
+    timer=setTimeout(tick,30)};
+  tick();
+}
+$('live').onclick=live;
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&stream){halt();say('掃描已暫停，按「開始掃描」繼續。')}});
+if(!navigator.bluetooth){$('nobt').hidden=false;$('nobt').textContent=/iPhone|iPad|Macintosh/.test(navigator.userAgent)?'這個瀏覽器不能使用藍牙。iPhone 請改用 Bluefy 開啟這個網址。':'這個瀏覽器不能使用藍牙。Android 請改用 Chrome 開啟這個網址。'}
+draw();
+}
+</script></body></html>
